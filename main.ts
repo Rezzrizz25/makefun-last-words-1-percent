@@ -50,8 +50,11 @@ function outputDirectory() {
 // A farewell delivered as a paragraph is not a one-liner. The entry must
 // be a single line with no line breaks smuggled inside it.
 function requireSingleLine(text) {
-  if (text.includes("\n") || text.includes("\r")) {
-    abort("entry must be a single line");
+  if (text.includes("\n")) {
+    abort("rule single-line violated: entry contains a line-feed (\\n)");
+  }
+  if (text.includes("\r")) {
+    abort("rule single-line violated: entry contains a carriage return (\\r)");
   }
 }
 
@@ -59,13 +62,15 @@ function requireSingleLine(text) {
 // one-liner, too short (or empty) and there are no last words at all.
 function requireSensibleLength(text) {
   if (text.length === 0) {
-    abort("entry is empty");
+    abort("rule non-empty violated: entry is empty");
   }
   if (text.length > MAX_ENTRY_CHARS) {
-    abort(`entry is ${text.length} chars, over the ${MAX_ENTRY_CHARS} limit`);
+    abort(
+      `rule max-length violated: entry is ${text.length} chars, over the ${MAX_ENTRY_CHARS}-char limit`
+    );
   }
   if (text !== text.trim()) {
-    abort("entry has leading or trailing whitespace");
+    abort("rule no-padding violated: entry has leading or trailing whitespace");
   }
 }
 
@@ -73,6 +78,31 @@ function requireSensibleLength(text) {
 function validate(text) {
   requireSingleLine(text);
   requireSensibleLength(text);
+  requireNoLinks(text);
+  requireByteLengthSane(text);
+}
+
+// A one-liner that carries a link is not a farewell, it is a redirect.
+// The entry must stand on its own words, so any URL (or www. prefix)
+// is rejected outright instead of being written and graded as spam.
+function requireNoLinks(text) {
+  if (/\bhttps?:\/\/\S+|\bwww\.\S+/.test(text)) {
+    abort("rule no-links violated: entry must not contain a URL");
+  }
+}
+
+// Character count is not the whole story: the em-dash is three bytes in
+// UTF-8, so a 156-char line is already ~158 bytes on disk. The byte
+// length must stay sane too — a line whose byte size balloons far past
+// its character count has picked up invisible or multi-byte junk.
+function requireByteLengthSane(text) {
+  const bytes = Buffer.byteLength(text, "utf8");
+  const maxBytes = MAX_ENTRY_CHARS * 3;
+  if (bytes > maxBytes) {
+    abort(
+      `rule byte-length violated: entry is ${bytes} UTF-8 bytes, over the ${maxBytes}-byte sanity cap`
+    );
+  }
 }
 
 // Write the file, then read it back and compare byte for byte. A write
@@ -83,7 +113,13 @@ function publish(text, dir) {
   writeFileSync(target, text, "utf8");
   const roundTripped = readFileSync(target, "utf8");
   if (roundTripped !== text) {
-    abort("entry.txt did not round-trip byte for byte");
+    abort("rule round-trip violated: entry.txt did not round-trip byte for byte");
+  }
+  // The entry is a single line with no padding: a trailing newline would
+  // make the file two lines to a strict reader, so the written file is
+  // checked for one explicitly instead of trusting the write.
+  if (roundTripped.endsWith("\n") || roundTripped.endsWith("\r")) {
+    abort("rule no-trailing-newline violated: entry.txt ends with a newline");
   }
   if (!existsSync(target)) {
     abort("entry.txt is missing after writing");
